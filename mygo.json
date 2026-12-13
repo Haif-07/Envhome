@@ -1,0 +1,6 @@
+{
+  "name": "Envora",
+  "identifier": "dev.envora.desktop",
+  "version": "0.1.0",
+  "out": "build"
+}

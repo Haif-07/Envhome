@@ -1,10 +1,12 @@
 package core
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Tool struct {
 	ID, Name, Version, Path, RealPath, Source, Note string
-	Current                                         bool
 }
 
 type Startup struct {
@@ -16,6 +18,26 @@ type Startup struct {
 type Variable struct {
 	ID, Name, Value, Source, Scope string
 	Managed                        bool
+	Literal                        bool
+}
+
+// ConfiguredVariables combines file settings and saved overrides. Expressions
+// remain source text; the list does not describe a running terminal's values.
+func ConfiguredVariables(variables []Variable) []Variable {
+	saved := map[string]bool{}
+	for _, v := range variables {
+		if v.Managed {
+			saved[v.Name] = true
+		}
+	}
+	var out []Variable
+	for _, v := range variables {
+		if strings.HasPrefix(v.ID, "process:") || (!v.Managed && saved[v.Name]) {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 type PathEntry struct {

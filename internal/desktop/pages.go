@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -17,6 +18,15 @@ func splitView(first, second func()) {
 }
 func tableStyle() s.Attr {
 	return s.Of(s.Grow(1), s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(10))
+}
+
+var toolVersionPattern = regexp.MustCompile(`(?:go|v)?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9._-]+)?`)
+
+func toolVersion(t core.Tool) string {
+	if version := toolVersionPattern.FindString(t.Version); version != "" {
+		return strings.TrimPrefix(strings.TrimPrefix(version, "go"), "v")
+	}
+	return t.Version
 }
 
 func (a *App) tools() {
@@ -57,16 +67,16 @@ func (a *App) tools() {
 	splitView(func() {
 		ui.Column().Style(fill, s.Padding(0, 28, 24), s.Gap(12)).Children(func() {
 			ui.Text(func() string {
-				return fmt.Sprintf("%d 个安装位置 · 仅查看和检查已有环境", len(rows.Get()))
+				return fmt.Sprintf("发现 %d 个工具安装 · 点击查看完整位置", len(rows.Get()))
 			}).Style(muted)
-			ui.Table(sorted, func(t core.Tool) string { return t.ID }, []ui.TableColumn{{Title: "工具", ID: "name", Width: 155, Sortable: true}, {Title: "版本", ID: "version", MinWidth: 170, Sortable: true}, {Title: "来源", Width: 125}}, func(t core.Tool, col int) {
+			ui.Table(sorted, func(t core.Tool) string { return t.ID }, []ui.TableColumn{{Title: "工具", ID: "name", Width: 130, Sortable: true}, {Title: "版本", ID: "version", Width: 185, Sortable: true}, {Title: "安装位置", MinWidth: 180}}, func(t core.Tool, col int) {
 				switch col {
 				case 0:
 					ui.Text(t.Name).Style(s.NoWrap(true), s.FontWeight(s.Medium))
 				case 1:
-					ui.Text(brief(t.Version, 40)).Style(s.NoWrap(true), s.FontSize(12))
+					ui.Text(brief(toolVersion(t), 32)).Style(s.NoWrap(true), s.FontSize(12))
 				case 2:
-					ui.Text(t.Source).Style(s.NoWrap(true), s.FontSize(11))
+					ui.Text(filepath.Dir(t.Path)).Style(s.NoWrap(true), s.FontSize(11))
 				}
 			}).Select(a.SelectedTool).Sort(order).RowLabel(func(t core.Tool) string { return t.Name }).Label("开发工具列表").Style(tableStyle())
 			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() { ui.Text("没有匹配的开发工具。可以刷新或调整搜索条件。").Style(muted) })
@@ -80,18 +90,17 @@ func (a *App) tools() {
 				}
 				ui.Column().Style(s.Padding(24), s.Gap(20), s.Width(s.Fill)).Children(func() {
 					ui.Text(t.Name).Style(s.FontSize(20), s.FontWeight(s.Bold))
-					detailField("版本", t.Version)
-					detailField("可执行路径", t.Path)
-					detailField("真实路径", t.RealPath)
-					detailField("发现来源", t.Source)
-					if t.Current {
-						detailField("命令解析", "当前应用 PATH 首先命中这个路径。终端结果可能不同。")
+					detailField("版本", toolVersion(t))
+					detailField("安装位置", filepath.Dir(t.Path))
+					detailField("命令文件", t.Path)
+					if t.RealPath != "" && t.RealPath != t.Path {
+						detailField("链接指向的文件", t.RealPath)
 					}
 					if t.Note != "" {
 						detailField("说明", t.Note)
 					}
 					ui.Button("复制路径").OnClick(func() { ui.Current().WriteClipboard(t.Path) })
-					ui.Button("查看相关变量").OnClick(func() { a.Query.Set(toolVariable(t.Name)); a.EnvironmentView.Set(1); a.Page.Set("environment") })
+					ui.Button("查看相关变量").OnClick(func() { a.Query.Set(toolVariable(t.Name)); a.Page.Set("environment") })
 				})
 			})
 		})
@@ -322,7 +331,7 @@ func (a *App) settings() {
 			ui.Column().Style(card, s.Width(s.Fill)).Children(func() {
 				ui.Text("关于 Envora").Style(s.FontSize(18), s.FontWeight(s.Bold))
 				ui.Text("开发环境、启动项和环境变量，在一个地方看清。").Style(muted)
-				ui.Text("版本 0.1.1 · macOS 本地预览版").Style(muted)
+				ui.Text("版本 0.1.2 · macOS 本地预览版").Style(muted)
 			})
 		})
 	})

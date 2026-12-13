@@ -67,11 +67,11 @@ func (s *Scanner) Scan(ctx context.Context) Snapshot {
 	snap.Issues = append(toolsIssues, startupIssues...)
 	for _, p := range snap.Paths {
 		if p.Empty {
-			snap.Issues = append(snap.Issues, Issue{"PATH 包含空项", "空路径会指向当前工作目录。", "environment"})
+			snap.Issues = append(snap.Issues, Issue{"命令搜索目录为空", "请为命令搜索目录填写完整路径。", "environment"})
 		} else if !p.Exists {
-			snap.Issues = append(snap.Issues, Issue{"PATH 目录不存在", p.Path, "environment"})
+			snap.Issues = append(snap.Issues, Issue{"命令搜索目录不存在", p.Path, "environment"})
 		} else if p.Duplicate {
-			snap.Issues = append(snap.Issues, Issue{"PATH 有重复路径", p.Path, "environment"})
+			snap.Issues = append(snap.Issues, Issue{"命令搜索目录重复", p.Path, "environment"})
 		}
 	}
 	seen := map[string]bool{}
@@ -128,17 +128,6 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 	var tools []Tool
 	var issues []Issue
 	for _, d := range defs {
-		current := ""
-		for _, dir := range filepath.SplitList(s.env("PATH")) {
-			if dir == "" {
-				continue
-			}
-			p := filepath.Join(dir, d.cmd)
-			if executable(p) {
-				current = p
-				break
-			}
-		}
 		seen := map[string]bool{}
 		for _, dir := range dirs {
 			if ctx.Err() != nil {
@@ -175,10 +164,7 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 			if len(version) > 160 {
 				version = version[:160]
 			}
-			source := "已知安装目录"
-			if p == current {
-				source = "当前应用 PATH"
-			}
+			source := "本机安装"
 			if strings.Contains(real, "/Cellar/") {
 				source = "Homebrew"
 			}
@@ -188,7 +174,7 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 			if strings.Contains(p, "/.pyenv/") {
 				source = "pyenv"
 			}
-			tools = append(tools, Tool{ID: p, Name: d.name, Version: version, Path: p, RealPath: real, Source: source, Current: p == current, Note: note})
+			tools = append(tools, Tool{ID: p, Name: d.name, Version: version, Path: p, RealPath: real, Source: source, Note: note})
 		}
 	}
 	sort.SliceStable(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
@@ -350,13 +336,16 @@ func ParseAssignments(text, source string) []Variable {
 			continue
 		}
 		value := m[2]
+		literal := value != "" && !strings.ContainsAny(value, " \t$`\\;#&|<>(){}\"'")
 		// Only literal assignments are displayed as decoded values; nothing is evaluated.
-		if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+		if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' && !strings.ContainsRune(value[1:len(value)-1], '\'') {
 			value = value[1 : len(value)-1]
-		} else if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' && !strings.ContainsAny(value, "$`\\") {
+			literal = true
+		} else if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' && !strings.ContainsAny(value[1:len(value)-1], "$`\\\"") {
 			value = value[1 : len(value)-1]
+			literal = true
 		}
-		out = append(out, Variable{ID: fmt.Sprintf("%s:%d", source, line), Name: m[1], Value: value, Source: fmt.Sprintf("%s:%d", source, line), Scope: "Shell 配置（未执行）"})
+		out = append(out, Variable{ID: fmt.Sprintf("%s:%d", source, line), Name: m[1], Value: value, Source: fmt.Sprintf("%s:%d", source, line), Scope: "终端配置文件", Literal: literal})
 	}
 	return out
 }
@@ -375,11 +364,6 @@ func CheckPaths(value string) []PathEntry {
 
 func (s *Scanner) scanEnvironment() ([]Variable, []PathEntry, []Source) {
 	var vars []Variable
-	for _, v := range s.Env {
-		if k, value, ok := strings.Cut(v, "="); ok {
-			vars = append(vars, Variable{ID: "process:" + k, Name: k, Value: value, Source: "应用启动环境", Scope: "仅供 Envora 运行时参考"})
-		}
-	}
 	dir := s.env("ZDOTDIR")
 	if dir == "" {
 		dir = s.Home
@@ -396,9 +380,13 @@ func (s *Scanner) scanEnvironment() ([]Variable, []PathEntry, []Source) {
 		vars = append(vars, assignments...)
 	}
 	store := NewStore(s.Home)
+	var paths []PathEntry
 	if cfg, err := store.LoadConfig(); err == nil {
 		for key, value := range cfg.Variables {
-			vars = append(vars, Variable{ID: "managed:" + key, Name: key, Value: value, Source: store.ConfigPath(), Scope: "Envora 管理的终端配置", Managed: true})
+			vars = append(vars, Variable{ID: "managed:" + key, Name: key, Value: value, Source: store.ScriptPath(), Scope: "终端配置文件", Managed: true, Literal: true})
+		}
+		if len(cfg.Paths) > 0 {
+			paths = CheckPaths(strings.Join(cfg.Paths, ":"))
 		}
 	}
 	sort.Slice(vars, func(i, j int) bool {
@@ -407,7 +395,7 @@ func (s *Scanner) scanEnvironment() ([]Variable, []PathEntry, []Source) {
 		}
 		return vars[i].Name < vars[j].Name
 	})
-	return vars, CheckPaths(s.env("PATH")), sources
+	return ConfiguredVariables(vars), paths, sources
 }
 
 func IsSensitive(name string) bool {

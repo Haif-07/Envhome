@@ -25,6 +25,7 @@ type App struct {
 	Page, Query, Error                              *ui.Signal[string]
 	Snapshot                                        *ui.Signal[core.Snapshot]
 	Busy, ShowSecrets                               *ui.Signal[bool]
+	EnvironmentView                                 *ui.Signal[int]
 	SelectedTool, SelectedStartup, SelectedVariable *ui.Signal[string]
 	History                                         *ui.Signal[[]core.Change]
 	Editing, EditingPaths                           *ui.Signal[bool]
@@ -38,7 +39,7 @@ type App struct {
 }
 
 func New(scanner *core.Scanner, store *core.Store, live bool) *App {
-	return &App{Scanner: scanner, Store: store, Live: live, Page: ui.NewSignal("overview"), Query: ui.NewSignal(""), Error: ui.NewSignal(""), Snapshot: ui.NewSignalFunc(core.Snapshot{}, nil), Busy: ui.NewSignal(false), ShowSecrets: ui.NewSignal(false), SelectedTool: ui.NewSignal(""), SelectedStartup: ui.NewSignal(""), SelectedVariable: ui.NewSignal(""), History: ui.NewSignalFunc([]core.Change{}, nil), Editing: ui.NewSignal(false), EditingPaths: ui.NewSignal(false), EditName: ui.NewSignal(""), EditValue: ui.NewSignal(""), EditPaths: ui.NewSignal(""), Pending: ui.NewSignal[*core.Change](nil), StartupPending: ui.NewSignal[*core.Startup](nil), UndoPending: ui.NewSignal[*core.Change](nil), RemovingStartup: ui.NewSignal(false), SignerTarget: ui.NewSignal(""), SignerValue: ui.NewSignal("")}
+	return &App{Scanner: scanner, Store: store, Live: live, Page: ui.NewSignal("overview"), Query: ui.NewSignal(""), Error: ui.NewSignal(""), Snapshot: ui.NewSignalFunc(core.Snapshot{}, nil), Busy: ui.NewSignal(false), ShowSecrets: ui.NewSignal(false), EnvironmentView: ui.NewSignal(0), SelectedTool: ui.NewSignal(""), SelectedStartup: ui.NewSignal(""), SelectedVariable: ui.NewSignal(""), History: ui.NewSignalFunc([]core.Change{}, nil), Editing: ui.NewSignal(false), EditingPaths: ui.NewSignal(false), EditName: ui.NewSignal(""), EditValue: ui.NewSignal(""), EditPaths: ui.NewSignal(""), Pending: ui.NewSignal[*core.Change](nil), StartupPending: ui.NewSignal[*core.Startup](nil), UndoPending: ui.NewSignal[*core.Change](nil), RemovingStartup: ui.NewSignal(false), SignerTarget: ui.NewSignal(""), SignerValue: ui.NewSignal("")}
 }
 
 func themes() (*ui.Theme, *ui.Theme) {
@@ -106,7 +107,7 @@ func (a *App) View() {
 }
 
 var pageNames = map[string]string{"overview": "总览", "tools": "开发环境", "startup": "启动项", "environment": "环境变量", "history": "变更记录", "settings": "设置"}
-var descriptions = map[string]string{"overview": "让电脑上的开发配置清楚、可控。", "tools": "查看已有工具的版本、位置和配置来源。", "startup": "了解哪些程序会自动启动，以及它们来自哪里。", "environment": "看清变量来源，并预览每一次修改。", "history": "记录每次操作，让配置变化可以追溯。", "settings": "管理本地配置与应用偏好。"}
+var descriptions = map[string]string{"overview": "让电脑上的开发配置清楚、可控。", "tools": "查看已有工具的版本、位置和配置来源。", "startup": "了解哪些程序会自动启动，以及它们来自哪里。", "environment": "设置终端变量和命令搜索路径，保存前可预览。", "history": "记录每次操作，让配置变化可以追溯。", "settings": "管理本地配置与应用偏好。"}
 
 func (a *App) sidebar() {
 	ui.Column().Style(s.Width(206), s.Height(s.Fill), s.Padding(24, 12), s.Gap(22), s.Background(s.Palette.Surface), s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
@@ -123,7 +124,7 @@ func (a *App) sidebar() {
 			})
 			ui.SidebarSection("管理", nil, func() { ui.SidebarItem("history", nil, "变更记录"); ui.SidebarItem("settings", nil, "设置") })
 		}).Label("主导航").Style(s.Width(s.Fill), s.Grow(1))
-		ui.Column().Style(s.Padding(12), s.Gap(5)).Children(func() { ui.Text("本地运行 · macOS").Style(muted); ui.Text("Envora 0.1.0").Style(muted) })
+		ui.Column().Style(s.Padding(12), s.Gap(5)).Children(func() { ui.Text("本地运行 · macOS").Style(muted); ui.Text("Envora 0.1.1").Style(muted) })
 	})
 }
 
@@ -222,7 +223,15 @@ func (a *App) overview() {
 			ui.Row().Style(s.Gap(16), s.Width(s.Fill)).Children(func() {
 				a.statCard("开发环境", func() string { return fmt.Sprint(len(a.Snapshot.Get().Tools)) }, "已发现的工具安装位置", "tools")
 				a.statCard("系统启动项", func() string { return fmt.Sprint(len(a.Snapshot.Get().Startups)) }, "启动来源和运行状态", "startup")
-				a.statCard("环境变量", func() string { return fmt.Sprint(len(a.Snapshot.Get().Variables)) }, "来自进程与配置文件的记录", "environment")
+				a.statCard("环境变量", func() string {
+					count := 0
+					for _, v := range a.Snapshot.Get().Variables {
+						if v.Managed {
+							count++
+						}
+					}
+					return fmt.Sprint(count)
+				}, "你在 Envora 中保存的变量", "environment")
 			})
 			ui.Column().Style(card, s.Width(s.Fill)).Children(func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
@@ -264,7 +273,7 @@ func (a *App) overview() {
 				})
 				ui.Column().Style(card, s.Grow(1)).Children(func() {
 					ui.Text("配置的生效范围").Style(s.FontSize(17), s.FontWeight(s.Bold))
-					ui.Text("终端和图形应用可能使用不同的环境。每条变量都会标明读取来源。").Style(muted)
+					ui.Text("这里保存的设置用于新开的 zsh 终端。已有终端和图形应用不会自动更新。").Style(muted)
 					ui.Button("检查环境变量").OnClick(func() { a.Page.Set("environment") })
 				})
 			})

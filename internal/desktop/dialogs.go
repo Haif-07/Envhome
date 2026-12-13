@@ -18,7 +18,8 @@ func (a *App) dialogs() {
 	ui.Dialog(a.Editing, func(panel ui.Element) {
 		panel.Label("编辑环境变量").Style(s.Width(480), s.Gap(14), s.Padding(24))
 		ui.Text("设置终端环境变量").Style(s.FontSize(20), s.FontWeight(s.Bold))
-		ui.Text("将写入 Envora 管理的配置，不直接重写原有赋值。").Style(muted)
+		ui.Text("填写变量名和实际值，保存在“我的配置”中。$变量和命令会按普通文字保存。").Style(muted)
+		ui.Text("保存后新开 zsh 终端生效；已有终端和图形应用不会自动更新。").Style(muted)
 		ui.TextInput(a.EditName).Placeholder("例如 JAVA_HOME").Label("变量名").Style(s.Width(s.Fill))
 		ui.TextArea(a.EditValue).Placeholder("输入变量值").Label("变量值").Style(s.Width(s.Fill), s.Height(110))
 		a.dialogError()
@@ -38,20 +39,27 @@ func (a *App) dialogs() {
 	})
 	ui.Dialog(a.EditingPaths, func(panel ui.Element) {
 		panel.Label("管理 PATH").Style(s.Width(550), s.Gap(14), s.Padding(24))
-		ui.Text("终端 PATH 目录").Style(s.FontSize(20), s.FontWeight(s.Bold))
-		ui.Text("每行一个绝对路径。新目录按顺序加入终端 PATH 前部；已有目录不会重复添加。").Style(muted)
+		ui.Text("PATH 管理").Style(s.FontSize(20), s.FontWeight(s.Bold))
+		ui.Text("PATH 告诉终端去哪些目录查找命令。例如加入 Go 的 bin 目录后，终端就能找到 go 命令。").Style(muted)
+		ui.Text("我添加的目录").Style(s.FontWeight(s.Medium))
+		ui.Text("每行一个完整目录路径，按从上到下的顺序加入 PATH 前部；终端已有的同名目录不会重复加入。").Style(muted)
 		ui.TextArea(a.EditPaths).Placeholder("/opt/homebrew/bin\n/Users/you/bin").Label("PATH 目录").Style(s.Width(s.Fill), s.Height(180))
-		ui.Text("当前应用 PATH").Style(labelStyle)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(130)).Children(func() {
-			ui.For(ui.NewMemoFunc(func() []core.PathEntry { return a.Snapshot.Get().Paths }, nil), func(p core.PathEntry) int { return p.Index }, func(p core.PathEntry) {
-				status := ""
-				if !p.Exists {
-					status = " · 不存在"
-				}
-				if p.Duplicate {
-					status += " · 重复"
-				}
-				ui.Text(fmt.Sprintf("%d. %s%s", p.Index, p.Path, status)).Style(s.FontSize(11))
+		ui.Text("这里只管理你在 Envora 中添加的目录。保存后新开 zsh 终端生效。").Style(muted)
+		showPaths := ui.NewSignal(false)
+		ui.Checkbox(showPaths, "查看 Envora 启动时的 PATH（诊断参考）")
+		ui.Show(showPaths, func() {
+			ui.Text("仅供排查，不代表终端完整 PATH；刷新不会重新启动 Envora。").Style(muted)
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(100)).Children(func() {
+				ui.For(ui.NewMemoFunc(func() []core.PathEntry { return a.Snapshot.Get().Paths }, nil), func(p core.PathEntry) int { return p.Index }, func(p core.PathEntry) {
+					status := ""
+					if !p.Exists {
+						status = " · 不存在"
+					}
+					if p.Duplicate {
+						status += " · 重复"
+					}
+					ui.Text(fmt.Sprintf("%d. %s%s", p.Index, p.Path, status)).Style(s.FontSize(11))
+				})
 			})
 		})
 		a.dialogError()
@@ -80,6 +88,7 @@ func (a *App) dialogs() {
 		panel.Label("变更预览").Style(s.Width(650), s.MaxWidth(760), s.Gap(14), s.Padding(24))
 		ui.Text(change.Title).Style(s.FontSize(20), s.FontWeight(s.Bold))
 		ui.Text(fmt.Sprintf("将修改 %d 个文件，并保留原内容供撤销。", len(change.Files))).Style(muted)
+		ui.Text("保存后新开 zsh 终端生效。已有终端和图形应用不会自动更新。").Style(muted)
 		var b strings.Builder
 		for _, f := range change.Files {
 			fmt.Fprintf(&b, "%s\n\n--- 原内容 ---\n%s\n+++ 新内容 +++\n%s\n\n", f.Path, brief(string(f.Before), 4000), brief(string(f.After), 4000))
@@ -89,7 +98,11 @@ func (a *App) dialogs() {
 		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
 			ui.Button("取消").Disabled(a.Busy).OnClick(func() { a.Pending.Set(nil) })
 			ui.PrimaryButton("保存配置").Disabled(a.Busy).OnClick(func() {
-				a.runOperation(func() error { return a.Store.Apply(*change) }, func() { a.Pending.Set(nil); ui.Current().Toast("配置已保存。请新开终端使其生效。") })
+				a.runOperation(func() error { return a.Store.Apply(*change) }, func() {
+					a.Pending.Set(nil)
+					a.EnvironmentView.Set(environmentManaged)
+					ui.Current().Toast("配置已保存。请新开 zsh 终端使其生效。")
+				})
 			})
 		})
 	})

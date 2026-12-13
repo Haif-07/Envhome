@@ -91,7 +91,7 @@ func (a *App) tools() {
 						detailField("说明", t.Note)
 					}
 					ui.Button("复制路径").OnClick(func() { ui.Current().WriteClipboard(t.Path) })
-					ui.Button("查看相关变量").OnClick(func() { a.Query.Set(toolVariable(t.Name)); a.Page.Set("environment") })
+					ui.Button("查看相关变量").OnClick(func() { a.Query.Set(toolVariable(t.Name)); a.EnvironmentView.Set(1); a.Page.Set("environment") })
 				})
 			})
 		})
@@ -239,87 +239,6 @@ func (a *App) loadLogin() {
 	}()
 }
 
-func (a *App) environment() {
-	rows := ui.NewMemoFunc(func() []core.Variable {
-		var out []core.Variable
-		for _, v := range a.Snapshot.Get().Variables {
-			if matches(a.Query.Get(), v.Name, v.Source, v.Scope) {
-				out = append(out, v)
-			}
-		}
-		return out
-	}, nil)
-	selected := ui.NewMemo(func() core.Variable {
-		id := a.SelectedVariable.Get()
-		for _, v := range a.Snapshot.Get().Variables {
-			if v.ID == id {
-				return v
-			}
-		}
-		return core.Variable{}
-	})
-	splitView(func() {
-		ui.Column().Style(fill, s.Padding(0, 28, 24), s.Gap(12)).Children(func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("%d 条变量记录", len(rows.Get())) }).Style(muted, s.Grow(1))
-				ui.Button("管理 PATH…").OnClick(a.openPaths)
-				ui.PrimaryButton("添加变量…").OnClick(func() { a.EditName.Set(""); a.EditValue.Set(""); a.Editing.Set(true) })
-			})
-			ui.Table(rows, func(v core.Variable) string { return v.ID }, []ui.TableColumn{{Title: "变量", Width: 175}, {Title: "值", MinWidth: 160}, {Title: "来源", Width: 160}}, func(v core.Variable, col int) {
-				switch col {
-				case 0:
-					ui.Text(v.Name).Style(s.NoWrap(true), s.FontWeight(s.Medium), s.FontSize(12))
-				case 1:
-					ui.Text(func() string {
-						if core.IsSensitive(v.Name) && !a.ShowSecrets.Get() {
-							return "••••••••"
-						}
-						return brief(v.Value, 46)
-					}).Style(s.NoWrap(true), s.FontSize(12))
-				case 2:
-					ui.Text(brief(filepath.Base(v.Source), 25)).Style(s.NoWrap(true), s.FontSize(11))
-				}
-			}).Select(a.SelectedVariable).RowLabel(func(v core.Variable) string { return v.Name }).Label("环境变量列表").Style(tableStyle())
-			ui.Checkbox(a.ShowSecrets, "显示敏感变量的值").Label("显示敏感值")
-		})
-	}, func() {
-		ui.ScrollView().Style(fill, s.Background(s.Palette.Surface)).Children(func() {
-			ui.DynamicOn(selected.Get, func(v core.Variable) {
-				if v.ID == "" {
-					emptyDetail("选择变量查看来源。新增或修改会写入独立的终端配置区块。")
-					return
-				}
-				ui.Column().Style(s.Padding(24), s.Gap(18), s.Width(s.Fill)).Children(func() {
-					ui.Text(v.Name).Style(s.FontSize(20), s.FontWeight(s.Bold))
-					detailField("来源", v.Source)
-					detailField("作用域", v.Scope)
-					ui.Text("值").Style(labelStyle)
-					ui.Text(func() string {
-						if core.IsSensitive(v.Name) && !a.ShowSecrets.Get() {
-							return "••••••••"
-						}
-						return v.Value
-					}).Selectable().Style(s.FontSize(12), s.Width(s.Fill))
-					ui.Button("复制值").OnClick(func() { ui.Current().WriteClipboard(v.Value) })
-					ui.Button("在终端配置中设置…").OnClick(func() { a.EditName.Set(v.Name); a.EditValue.Set(v.Value); a.Editing.Set(true) })
-					if v.Managed {
-						ui.Button("移除管理的变量…").OnClick(func() {
-							cfg, err := a.Store.LoadConfig()
-							if err != nil {
-								a.Error.Set(err.Error())
-								return
-							}
-							delete(cfg.Variables, v.Name)
-							a.plan(cfg, "移除变量 "+v.Name)
-						})
-					}
-					ui.Text("修改后需新开终端。已运行的应用不会自动获取新变量。").Style(muted)
-				})
-			})
-		})
-	})
-}
-
 func (a *App) openPaths() {
 	cfg, err := a.Store.LoadConfig()
 	if err != nil {
@@ -403,7 +322,7 @@ func (a *App) settings() {
 			ui.Column().Style(card, s.Width(s.Fill)).Children(func() {
 				ui.Text("关于 Envora").Style(s.FontSize(18), s.FontWeight(s.Bold))
 				ui.Text("开发环境、启动项和环境变量，在一个地方看清。").Style(muted)
-				ui.Text("版本 0.1.0 · macOS 本地预览版").Style(muted)
+				ui.Text("版本 0.1.1 · macOS 本地预览版").Style(muted)
 			})
 		})
 	})

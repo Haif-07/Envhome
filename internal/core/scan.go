@@ -377,7 +377,7 @@ func (s *Scanner) scanEnvironment() ([]Variable, []PathEntry, []Source) {
 	var vars []Variable
 	for _, v := range s.Env {
 		if k, value, ok := strings.Cut(v, "="); ok {
-			vars = append(vars, Variable{ID: "process:" + k, Name: k, Value: value, Source: "Envora 当前进程", Scope: "应用进程"})
+			vars = append(vars, Variable{ID: "process:" + k, Name: k, Value: value, Source: "应用启动环境", Scope: "仅供 Envora 运行时参考"})
 		}
 	}
 	dir := s.env("ZDOTDIR")

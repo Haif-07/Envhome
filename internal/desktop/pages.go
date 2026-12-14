@@ -8,14 +8,12 @@ import (
 	"sort"
 	"strings"
 
-	"envora/internal/core"
+	"envhome/internal/core"
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func splitView(first, second func()) {
-	ui.Split(ui.NewSignal[float32](300), first, second).Second().Limits(ui.SplitLimits{FirstMin: 490, SecondMin: 260, SecondMax: 420}).Style(s.Grow(1), s.Width(s.Fill))
-}
 func tableStyle() s.Attr {
 	return s.Of(s.Grow(1), s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(10))
 }
@@ -29,81 +27,83 @@ func toolVersion(t core.Tool) string {
 	return t.Version
 }
 
+func toolCommandPath(t core.Tool) string {
+	if t.RealPath != "" {
+		return t.RealPath
+	}
+	return t.Path
+}
+func toolInstallationPath(t core.Tool) string {
+	directory := filepath.Dir(toolCommandPath(t))
+	if filepath.Base(directory) == "bin" || filepath.Base(directory) == "platform-tools" {
+		return filepath.Dir(directory)
+	}
+	return directory
+}
 func (a *App) tools() {
 	rows := ui.NewMemoFunc(func() []core.Tool {
 		var out []core.Tool
 		for _, t := range a.Snapshot.Get().Tools {
-			if matches(a.Query.Get(), t.Name, t.Version, t.Path, t.Source) {
+			if matches(a.Query.Get(), t.Name, t.Version, t.Path, t.RealPath, t.Source) {
 				out = append(out, t)
 			}
 		}
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 		return out
 	}, nil)
-	order := ui.NewSignal(ui.SortOrder{Column: "name"})
-	sorted := ui.NewMemoFunc(func() []core.Tool {
-		out := append([]core.Tool(nil), rows.Get()...)
-		o := order.Get()
-		sort.SliceStable(out, func(i, j int) bool {
-			l, r := out[i].Name, out[j].Name
-			if o.Column == "version" {
-				l, r = out[i].Version, out[j].Version
-			}
-			if o.Descending {
-				return l > r
-			}
-			return l < r
-		})
-		return out
-	}, nil)
+
 	selected := ui.NewMemo(func() core.Tool {
-		id := a.SelectedTool.Get()
-		for _, t := range a.Snapshot.Get().Tools {
-			if t.ID == id {
+		for _, t := range rows.Get() {
+			if t.ID == a.SelectedTool.Get() {
 				return t
 			}
 		}
 		return core.Tool{}
 	})
-	splitView(func() {
-		ui.Column().Style(fill, s.Padding(0, 28, 24), s.Gap(12)).Children(func() {
-			ui.Text(func() string {
-				return fmt.Sprintf("发现 %d 个工具安装 · 点击查看完整位置", len(rows.Get()))
-			}).Style(muted)
-			ui.Table(sorted, func(t core.Tool) string { return t.ID }, []ui.TableColumn{{Title: "工具", ID: "name", Width: 130, Sortable: true}, {Title: "版本", ID: "version", Width: 185, Sortable: true}, {Title: "安装位置", MinWidth: 180}}, func(t core.Tool, col int) {
-				switch col {
-				case 0:
-					ui.Text(t.Name).Style(s.NoWrap(true), s.FontWeight(s.Medium))
-				case 1:
-					ui.Text(brief(toolVersion(t), 32)).Style(s.NoWrap(true), s.FontSize(12))
-				case 2:
-					ui.Text(filepath.Dir(t.Path)).Style(s.NoWrap(true), s.FontSize(11))
-				}
-			}).Select(a.SelectedTool).Sort(order).RowLabel(func(t core.Tool) string { return t.Name }).Label("开发工具列表").Style(tableStyle())
-			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() { ui.Text("没有匹配的开发工具。可以刷新或调整搜索条件。").Style(muted) })
+	developerPanel("tools", "开发工具", func() {
+		developerListHeader(func() {
+			ui.Text(func() string { return fmt.Sprintf("发现 %d 个工具安装", len(rows.Get())) }).Style(s.Grow(1), s.FontWeight(s.Medium))
+			developerBadge("安装信息", moduleColor("tools"))
 		})
-	}, func() {
-		ui.ScrollView().Style(fill, s.Background(s.Palette.Surface)).Children(func() {
-			ui.DynamicOn(selected.Get, func(t core.Tool) {
-				if t.ID == "" {
-					emptyDetail("选择一个工具，查看它的安装位置和配置。")
-					return
-				}
-				ui.Column().Style(s.Padding(24), s.Gap(20), s.Width(s.Fill)).Children(func() {
-					ui.Text(t.Name).Style(s.FontSize(20), s.FontWeight(s.Bold))
-					detailField("版本", toolVersion(t))
-					detailField("安装位置", filepath.Dir(t.Path))
-					detailField("命令文件", t.Path)
-					if t.RealPath != "" && t.RealPath != t.Path {
-						detailField("链接指向的文件", t.RealPath)
-					}
-					if t.Note != "" {
-						detailField("说明", t.Note)
-					}
-					ui.Button("复制路径").OnClick(func() { ui.Current().WriteClipboard(t.Path) })
-					ui.Button("查看相关变量").OnClick(func() { a.Query.Set(toolVariable(t.Name)); a.Page.Set("environment") })
+		table := ui.Table(rows, func(t core.Tool) string { return t.ID }, []ui.TableColumn{{Title: "工具", Width: 115}, {Title: "版本", Width: 72}, {Title: "来源", Width: 95}, {Title: "安装位置", MinWidth: 190}, {Title: "操作", Width: 245}}, func(t core.Tool, col int) {
+			switch col {
+			case 0:
+				developerRowName("tools", t.Name, developerColor(t.Name))
+			case 1:
+				ui.Text(toolVersion(t)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoWrap(true)).Tooltip(t.Version)
+			case 2:
+				developerBadge(t.Source, developerColor(t.Name))
+			case 3:
+				ui.Text(toolInstallationPath(t)).Style(s.FontSize(11), s.NoWrap(true)).Tooltip(toolInstallationPath(t))
+			case 4:
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Button("Finder").Label("在 Finder 中查看 " + t.Name).Style(developerButton).OnClick(func() {
+						if a.Live {
+							mygo.Shell.ShowItemInFolder(toolCommandPath(t))
+						}
+					})
+					ui.Button("复制路径").Label("复制 " + t.Name + " 安装路径").Style(developerButton).OnClick(func() { ui.Current().WriteClipboard(toolInstallationPath(t)) })
+					ui.Button("相关变量").Label("查看 " + t.Name + " 相关变量").Style(developerButton).OnClick(func() { a.Query.Set(toolVariable(t.Name)); a.Page.Set("environment") })
 				})
+			}
+		}).Select(a.SelectedTool).RowHeight(48).RowLabel(func(t core.Tool) string { return t.Name }).Label("开发工具列表").Style(developerTableStyle())
+		developerSelection(table.Rows)
+		ui.DynamicOn(selected.Get, func(t core.Tool) {
+			if t.ID == "" {
+				return
+			}
+			developerExpanded(t.Name+" · 安装详情", func() { a.SelectedTool.Set("") }, func() {
+				developerField("命令文件", t.Path)
+				if t.RealPath != "" && t.RealPath != t.Path {
+					developerField("实际文件", t.RealPath)
+				}
+				if t.Note != "" {
+					ui.Text(t.Note).Style(muted)
+				}
 			})
 		})
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() { ui.Text("没有匹配的开发工具").Style(muted) })
+		ui.Text("点击列表行展开安装详情。").Style(muted, s.FontSize(11))
 	})
 }
 
@@ -124,84 +124,102 @@ func toolVariable(name string) string {
 }
 
 func (a *App) startups() {
+	scope := ui.NewSignal("apps")
 	rows := ui.NewMemoFunc(func() []core.Startup {
 		var out []core.Startup
-		for _, t := range a.Snapshot.Get().Startups {
+		items := a.Snapshot.Get().Startups
+		if scope.Get() == "apps" {
+			items = core.StartupApplications(items, a.Scanner.Home)
+		}
+		for _, t := range items {
+			if scope.Get() == "background" && core.StartupApplicationPath(t, a.Scanner.Home) != "" {
+				continue
+			}
 			if matches(a.Query.Get(), t.Name, t.Kind, t.Path, t.Executable) {
 				out = append(out, t)
 			}
 		}
 		return out
 	}, nil)
+
 	selected := ui.NewMemo(func() core.Startup {
-		id := a.SelectedStartup.Get()
-		for _, t := range a.Snapshot.Get().Startups {
-			if t.ID == id {
+		for _, t := range rows.Get() {
+			if t.ID == a.SelectedStartup.Get() {
 				return t
 			}
 		}
 		return core.Startup{}
 	})
-	splitView(func() {
-		ui.Column().Style(fill, s.Padding(0, 28, 24), s.Gap(12)).Children(func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("%d 个启动项", len(rows.Get())) }).Style(muted, s.Grow(1))
-				ui.Button("读取登录应用").Disabled(a.Busy).OnClick(a.loadLogin)
-				ui.Button("系统设置").OnClick(openLoginSettings)
-			})
-			ui.Table(rows, func(t core.Startup) string { return t.ID }, []ui.TableColumn{{Title: "名称", MinWidth: 210}, {Title: "类别", Width: 110}, {Title: "状态", Width: 95}, {Title: "启用", Width: 60}}, func(t core.Startup, col int) {
-				switch col {
-				case 0:
-					ui.Text(brief(t.Name, 36)).Style(s.NoWrap(true), s.FontSize(12))
-				case 1:
-					ui.Text(t.Kind).Style(s.NoWrap(true), s.FontSize(11))
-				case 2:
-					ui.Text(t.Status).Style(s.NoWrap(true), s.FontSize(11))
-				case 3:
-					text := "待确认"
-					if t.EnabledKnown {
-						if t.Enabled {
-							text = "是"
-						} else {
-							text = "否"
-						}
-					}
-					ui.Text(text).Style(s.NoWrap(true), s.FontSize(11))
-				}
-			}).Select(a.SelectedStartup).RowLabel(func(t core.Startup) string { return t.Name }).Label("启动项列表").Style(tableStyle())
-			ui.Text("登录应用按需读取，首次可能请求自动化权限。").Style(muted)
+	developerPanel("startup", "启动项", func() {
+		developerListHeader(func() {
+			for _, item := range []struct{ id, label string }{{"apps", "启动应用"}, {"background", "后台服务"}, {"all", "全部"}} {
+				ui.Button(item.label).Style(developerButton, s.When(func() bool { return scope.Get() == item.id }, s.Background(moduleColor("startup").Alpha(.13)), s.TextColor(moduleColor("startup")))).OnClick(func() { scope.Set(item.id) })
+			}
+			ui.Box().Style(s.Grow(1))
+			ui.Button("系统设置").Style(developerButton).OnClick(openLoginSettings)
 		})
-	}, func() {
-		ui.ScrollView().Style(fill, s.Background(s.Palette.Surface)).Children(func() {
-			ui.DynamicOn(selected.Get, func(t core.Startup) {
-				if t.ID == "" {
-					emptyDetail("选择一个启动项，查看来源和运行状态。")
-					return
+		ui.Text(func() string { return fmt.Sprintf("%d 个启动项", len(rows.Get())) }).Style(muted)
+		table := ui.Table(rows, func(t core.Startup) string { return t.ID }, []ui.TableColumn{{Title: "名称", MinWidth: 190}, {Title: "类别", Width: 105}, {Title: "运行状态", Width: 90}, {Title: "启用状态", Width: 90}, {Title: "操作", Width: 220}}, func(t core.Startup, col int) {
+			color := s.Hex("#8d78c5")
+			enabled := "待确认"
+			if t.EnabledKnown {
+				if t.Enabled {
+					color = s.Hex("#399a84")
+					enabled = "已启用"
+				} else {
+					color = s.Hex("#b98748")
+					enabled = "已禁用"
 				}
-				ui.Column().Style(s.Padding(24), s.Gap(18), s.Width(s.Fill)).Children(func() {
-					ui.Text(brief(t.Name, 48)).Style(s.FontSize(17), s.FontWeight(s.Bold))
-					detailField("类别", t.Kind)
-					detailField("配置路径", t.Path)
-					detailField("启动程序", t.Executable)
-					detailField("运行状态", t.Status)
-					if t.PID > 0 {
-						detailField("进程 PID", fmt.Sprint(t.PID))
-					}
-					if t.Note != "" {
-						detailField("说明", t.Note)
-					}
-					ui.Button("复制配置路径").OnClick(func() { ui.Current().WriteClipboard(t.Path) })
-					if t.Editable && t.EnabledKnown {
-						ui.Button(map[bool]string{true: "禁用启动项…", false: "启用启动项…"}[t.Enabled]).Disabled(a.Busy).OnClick(func() { a.RemovingStartup.Set(false); copy := t; a.StartupPending.Set(&copy) })
-						ui.Button("移除并备份…").Disabled(a.Busy).OnClick(func() { a.RemovingStartup.Set(true); copy := t; a.StartupPending.Set(&copy) })
-					} else {
-						ui.Button("前往系统设置").OnClick(openLoginSettings)
-					}
-					ui.Button("读取开发者签名").OnClick(func() { a.readSigner(t) })
-					ui.Show(func() bool { return a.SignerTarget.Get() == t.ID }, func() { ui.Text(a.SignerValue).Selectable().Style(muted) })
+			}
+			switch col {
+			case 0:
+				ui.Row().Style(s.Gap(8), s.MinWidth(0), s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					a.softwareIcon(t.Executable, t.Name, 24)
+					ui.Text(t.Name).Style(s.MinWidth(0), s.FontSize(12), s.FontWeight(s.Medium), s.NoWrap(true)).Tooltip(t.Name)
 				})
+			case 1:
+				ui.Text(t.Kind).Style(s.FontSize(11), s.NoWrap(true))
+			case 2:
+				ui.Text(t.Status).Style(s.FontSize(11), s.NoWrap(true))
+			case 3:
+				developerBadge(enabled, color)
+			case 4:
+				ui.Row().Style(s.Gap(6)).Children(func() {
+					if t.Editable && t.EnabledKnown {
+						ui.Button(map[bool]string{true: "禁用启动项…", false: "启用启动项…"}[t.Enabled]).Label(map[bool]string{true: "禁用 ", false: "启用 "}[t.Enabled] + t.Name).Style(developerButton).Disabled(a.Busy).OnClick(func() { a.RemovingStartup.Set(false); copy := t; a.StartupPending.Set(&copy) })
+					} else {
+						ui.Button("系统设置").Label("管理 " + t.Name).Style(developerButton).OnClick(openLoginSettings)
+					}
+					ui.PopoverMenuButton("更多操作", func(m *ui.Menu) {
+						m.Item("复制配置路径").OnClick(func() { ui.Current().WriteClipboard(t.Path) })
+						m.Item("读取开发者签名").OnClick(func() { a.SelectedStartup.Set(t.ID); a.readSigner(t) })
+						if t.Editable && t.EnabledKnown {
+							m.Separator()
+							m.Item("移除并备份…").Danger().OnClick(func() { a.RemovingStartup.Set(true); copy := t; a.StartupPending.Set(&copy) })
+						}
+					}).Label("更多操作 " + t.Name).Style(developerButton).Disabled(a.Busy)
+				})
+			}
+		}).Select(a.SelectedStartup).RowHeight(48).RowLabel(func(t core.Startup) string { return t.Name }).Label("启动项列表").Style(developerTableStyle())
+		developerSelection(table.Rows)
+		ui.DynamicOn(selected.Get, func(t core.Startup) {
+			if t.ID == "" {
+				return
+			}
+			developerExpanded(t.Name+" · 启动详情", func() { a.SelectedStartup.Set("") }, func() {
+				developerField("启动程序", t.Executable)
+				developerField("配置路径", t.Path)
+				if t.PID > 0 {
+					ui.Text(fmt.Sprintf("进程 PID · %d", t.PID)).Style(muted, s.FontSize(11))
+				}
+				if t.Note != "" {
+					ui.Text(t.Note).Style(muted)
+				}
+				ui.Show(func() bool { return a.SignerTarget.Get() == t.ID }, func() { ui.Text(a.SignerValue).Selectable().Style(muted) })
 			})
 		})
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() { ui.Text("没有匹配的启动项").Style(muted) })
+		ui.Text("点击列表行展开启动程序和配置路径。").Style(muted, s.FontSize(11))
 	})
 }
 
@@ -224,30 +242,6 @@ func (a *App) readSigner(item core.Startup) {
 		})
 	}()
 }
-func (a *App) loadLogin() {
-	c := ui.Current()
-	a.Busy.Set(true)
-	go func() {
-		items, err := a.Scanner.ScanLoginApps(context.Background())
-		c.Post(func() {
-			a.Busy.Set(false)
-			if err != nil {
-				a.Error.Set(err.Error())
-				return
-			}
-			snap := a.Snapshot.Peek()
-			var out []core.Startup
-			for _, t := range snap.Startups {
-				if t.Kind != "登录应用" {
-					out = append(out, t)
-				}
-			}
-			snap.Startups = append(out, items...)
-			a.Snapshot.Set(snap)
-		})
-	}()
-}
-
 func (a *App) openPaths() {
 	cfg, err := a.Store.LoadConfig()
 	if err != nil {
@@ -259,7 +253,11 @@ func (a *App) openPaths() {
 }
 func (a *App) plan(cfg core.ManagedConfig, title string) {
 	zdotdir := ""
-	for _, v := range a.Scanner.Env {
+	env := a.Scanner.Env
+	if a.Snapshot.Peek().TerminalRead {
+		env = a.Snapshot.Peek().TerminalEnv
+	}
+	for _, v := range env {
 		if strings.HasPrefix(v, "ZDOTDIR=") {
 			zdotdir = strings.TrimPrefix(v, "ZDOTDIR=")
 		}
@@ -309,29 +307,6 @@ func (a *App) history() {
 						ui.Button("撤销…").Disabled(a.Busy).OnClick(func() { copy := c; a.UndoPending.Set(&copy) })
 					}
 				})
-			})
-		})
-	})
-}
-
-func (a *App) settings() {
-	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-		ui.Column().Style(s.Padding(4, 28, 28), s.Gap(18), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(card, s.Width(s.Fill)).Children(func() {
-				ui.Text("配置与备份").Style(s.FontSize(18), s.FontWeight(s.Bold))
-				detailField("Envora 配置", a.Store.Root())
-				detailField("变更快照", filepath.Join(a.Scanner.Home, "Library/Application Support/Envora/changes"))
-				ui.Text("配置保存在本机，不需要账号或云服务。").Style(muted)
-			})
-			ui.Column().Style(card, s.Width(s.Fill)).Children(func() {
-				ui.Text("启动项权限").Style(s.FontSize(18), s.FontWeight(s.Bold))
-				ui.Text("用户后台项可以在应用内启停。全局后台项和系统登录项目通过系统设置管理。").Style(muted)
-				ui.Button("打开登录项设置").OnClick(openLoginSettings)
-			})
-			ui.Column().Style(card, s.Width(s.Fill)).Children(func() {
-				ui.Text("关于 Envora").Style(s.FontSize(18), s.FontWeight(s.Bold))
-				ui.Text("开发环境、启动项和环境变量，在一个地方看清。").Style(muted)
-				ui.Text("版本 0.1.2 · macOS 本地预览版").Style(muted)
 			})
 		})
 	})

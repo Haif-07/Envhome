@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"envora/internal/core"
+	"envhome/internal/core"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -15,6 +15,37 @@ func (a *App) dialogError() {
 }
 
 func (a *App) dialogs() {
+	a.dashboardDialog()
+	a.dockerManagementDialogs()
+	ui.DialogFor(a.DockerPending, func(action *DockerAction, panel ui.Element) {
+		panel.Label("确认容器操作").Style(s.Width(460), s.Padding(24), s.Gap(16))
+		verb := "停止"
+		if action.Start {
+			verb = "启动"
+		}
+		ui.Text(verb+"这个容器？").Style(s.FontSize(20), s.FontWeight(s.Bold))
+		detailField("容器", action.Item.Name)
+		detailField("镜像", action.Item.Image)
+		ui.Text("此操作会影响容器提供的服务。").Style(muted)
+		a.dialogError()
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("取消").Disabled(a.DockerBusy).OnClick(func() { a.DockerPending.Set(nil) })
+			ui.PrimaryButton("确认" + verb + "容器").Disabled(a.DockerBusy).OnClick(func() { a.changeDocker(*action) })
+		})
+	})
+	ui.DialogFor(a.ProcessPending, func(item *core.Listener, panel ui.Element) {
+		panel.Label("确认结束进程").Style(s.Width(460), s.Gap(16), s.Padding(24))
+		ui.Text("结束这个进程？").Style(s.FontSize(20), s.FontWeight(s.Bold))
+		detailField("进程", fmt.Sprintf("%s · PID %d", item.Name, item.PID))
+		detailField("监听端口", fmt.Sprintf("TCP %d · %s", item.Port, item.Address))
+		ui.Text("将向整个进程发送正常退出请求，影响它监听的所有端口和服务。请先保存工作。").Style(muted)
+		a.dialogError()
+		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
+			ui.Button("取消").Disabled(a.EndingProcess).OnClick(func() { a.ProcessPending.Set(nil) })
+			ui.PrimaryButton("确认结束进程").Disabled(a.EndingProcess).OnClick(func() { a.endProcess(*item) })
+		})
+	})
+
 	ui.Dialog(a.Editing, func(panel ui.Element) {
 		panel.Label("编辑环境变量").Style(s.Width(480), s.Gap(14), s.Padding(24))
 		ui.Text("设置终端环境变量").Style(s.FontSize(20), s.FontWeight(s.Bold))

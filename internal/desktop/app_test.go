@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"envora/internal/core"
+	"envhome/internal/core"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,12 +18,12 @@ func testApp(t *testing.T) *App {
 	a := New(&core.Scanner{Home: home}, core.NewStore(home), false)
 	a.Snapshot.Set(core.Snapshot{
 		Tools:    []core.Tool{{ID: "go", Name: "Go", Version: "go version go1.27.3 darwin/arm64", Path: "/usr/local/go/bin/go", RealPath: "/usr/local/go/bin/go", Source: "本机安装"}, {ID: "node", Name: "Node.js", Version: "v24.0.0", Path: "/opt/homebrew/bin/node", RealPath: "/opt/homebrew/Cellar/node/bin/node", Source: "Homebrew"}},
-		Startups: []core.Startup{{ID: "agent", Name: "com.example.sync", Label: "com.example.sync", Kind: "用户后台项", Path: "/Users/demo/Library/LaunchAgents/com.example.sync.plist", Executable: "/Applications/Sync.app/Contents/MacOS/Sync", Status: "运行中", Enabled: true, EnabledKnown: true, Editable: true, PID: 124}, {ID: "daemon", Name: "com.example.service", Kind: "系统守护进程", Status: "状态待确认", Enabled: true, EnabledKnown: true}},
+		Startups: []core.Startup{{ID: "agent", Name: "com.example.sync", Label: "com.example.sync", Kind: "用户后台项", Path: "/Users/demo/Library/LaunchAgents/com.example.sync.plist", Executable: "/Applications/Sync.app/Contents/MacOS/Sync", RunAtLoad: true, Status: "运行中", Enabled: true, EnabledKnown: true, Editable: true, PID: 124}, {ID: "daemon", Name: "com.example.service", Kind: "全局守护进程", Status: "状态待确认", Enabled: true, EnabledKnown: true}},
 		Variables: []core.Variable{
 			{ID: "process:DIAGNOSTIC_ONLY", Name: "DIAGNOSTIC_ONLY", Value: "runtime-only", Source: "应用启动环境"},
 			{ID: "secret", Name: "API_TOKEN", Value: "private-fixture-value", Source: "/Users/demo/.zshrc:8", Literal: true},
 			{ID: "java", Name: "JAVA_HOME", Value: "/Library/Java/JavaVirtualMachines/jdk/Contents/Home", Source: "/Users/demo/.zshrc:12", Literal: true},
-			{ID: "managed:GOPATH", Name: "GOPATH", Value: "/Users/demo/go", Source: "/Users/demo/.config/envora/env.zsh", Managed: true, Literal: true},
+			{ID: "managed:GOPATH", Name: "GOPATH", Value: "/Users/demo/go", Source: "/Users/demo/.config/envhome/env.zsh", Managed: true, Literal: true},
 			{ID: "old-go", Name: "GOPATH", Value: "/Users/demo/old-go", Source: "/Users/demo/.zprofile:7", Literal: true},
 			{ID: "node-home", Name: "NODE_HOME", Value: "\"$HOME/node\"", Source: "/Users/demo/.zshrc:15"},
 		},
@@ -51,12 +51,13 @@ func assertGraph(t *testing.T, tt *ui.Tester) {
 
 func TestNativeNavigationSearchAndSensitiveValues(t *testing.T) {
 	a := testApp(t)
+	a.DashboardCards.Set([]string{"tools", "system-cpu"})
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
-	if !tt.HasText("需要关注") {
+	if !tt.HasText("系统状态") {
 		t.Fatalf("overview missing: %q", tt.Texts())
 	}
-	if err := tt.Click("开发环境"); err != nil {
+	if err := tt.Click("查看安装信息"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("1.27.3") {
@@ -91,7 +92,7 @@ func TestEnvironmentUnifiedListAndEditing(t *testing.T) {
 	a.Page.Set("environment")
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
-	for _, word := range []string{"JAVA_HOME", "GOPATH", "API_TOKEN", "NODE_HOME", "4 条变量设置"} {
+	for _, word := range []string{"PATH", "JAVA_HOME", "GOPATH", "API_TOKEN", "NODE_HOME", "5 条变量设置"} {
 		if !tt.HasText(word) {
 			t.Fatalf("missing configured variable %s: %q", word, tt.Texts())
 		}
@@ -104,7 +105,7 @@ func TestEnvironmentUnifiedListAndEditing(t *testing.T) {
 	if err := tt.Click("JAVA_HOME"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("编辑变量…"); err != nil {
+	if err := tt.Click("编辑 JAVA_HOME"); err != nil {
 		t.Fatal(err)
 	}
 	if a.EditName.Peek() != "JAVA_HOME" || a.EditValue.Peek() != "/Library/Java/JavaVirtualMachines/jdk/Contents/Home" {
@@ -119,7 +120,7 @@ func TestEnvironmentUnifiedListAndEditing(t *testing.T) {
 	if !tt.HasText("文件中的表达式") {
 		t.Fatal("expression explanation missing")
 	}
-	if err := tt.Click("编辑变量…"); err != nil {
+	if err := tt.Click("编辑 NODE_HOME"); err != nil {
 		t.Fatal(err)
 	}
 	if a.EditValue.Peek() != "" || !tt.HasText("请填写实际值") {
@@ -136,7 +137,7 @@ func TestEnvironmentUnifiedListAndEditing(t *testing.T) {
 	if err := tt.Click("GOPATH"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("撤销此设置…") {
+	if !tt.HasText("撤销…") {
 		t.Fatal("saved setting rollback missing")
 	}
 	tt.SetDark(true)
@@ -149,7 +150,7 @@ func TestToolLocationsReplaceDiscoveryLabels(t *testing.T) {
 	a.Page.Set("tools")
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
-	if !tt.HasText("/usr/local/go/bin") || !tt.HasText("/opt/homebrew/bin") {
+	if !tt.HasText("/usr/local/go") || !tt.HasText("/opt/homebrew/Cellar/node") {
 		t.Fatal("install directories missing")
 	}
 	if err := tt.Click("Go"); err != nil {
@@ -163,7 +164,7 @@ func TestToolLocationsReplaceDiscoveryLabels(t *testing.T) {
 	if !tt.HasText("命令文件") {
 		t.Fatal("tool details missing executable")
 	}
-	if err := tt.Click("查看相关变量"); err != nil {
+	if err := tt.Click("查看 Go 相关变量"); err != nil {
 		t.Fatal(err)
 	}
 	if a.Page.Peek() != "environment" || !tt.HasText("GOPATH") {
@@ -176,6 +177,7 @@ func TestEmptyConfigurationAndPathHelp(t *testing.T) {
 	a := testApp(t)
 	snap := a.Snapshot.Peek()
 	snap.Variables = snap.Variables[:1]
+	snap.Paths = nil
 	a.Snapshot.Set(snap)
 	a.Page.Set("environment")
 	tt := ui.NewTester(a.View, 1100, 680)
@@ -183,13 +185,16 @@ func TestEmptyConfigurationAndPathHelp(t *testing.T) {
 	if !tt.HasText("还没有发现变量设置") || tt.HasText("DIAGNOSTIC_ONLY") {
 		t.Fatal("empty list incorrect")
 	}
+	if err := tt.Click("PATH 检查"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("管理 PATH…"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("命令搜索目录（PATH）") || !tt.HasText("PATH 告诉终端去哪些目录查找命令") {
 		t.Fatal("PATH explanation missing")
 	}
-	for _, word := range []string{"诊断参考", "Envora 启动", "我添加的目录", "1. /opt/homebrew/bin"} {
+	for _, word := range []string{"诊断参考", "Envhome 启动", "我添加的目录", "1. /opt/homebrew/bin"} {
 		if tt.HasText(word) {
 			t.Fatalf("removed PATH concept retained: %s", word)
 		}
@@ -199,6 +204,42 @@ func TestEmptyConfigurationAndPathHelp(t *testing.T) {
 	}
 	if _, err := os.Stat(a.Store.Root()); !os.IsNotExist(err) {
 		t.Fatal("browsing wrote files")
+	}
+	assertGraph(t, tt)
+}
+
+func TestPathIsVisibleWithoutAnExplicitShellAssignment(t *testing.T) {
+	a := testApp(t)
+	a.Page.Set("environment")
+	snapshot := a.Snapshot.Peek()
+	snapshot.Paths = append(snapshot.Paths, core.PathEntry{Index: 3, Path: "/missing/bin"}, core.PathEntry{Index: 4, Path: "/usr/bin", Exists: true, Duplicate: true})
+	a.Snapshot.Set(snapshot)
+	tt := ui.NewTester(a.View, 1100, 680)
+	defer tt.Close()
+	if !tt.HasText("PATH") || !tt.HasText("PATH · 4 个目录") {
+		t.Fatal("PATH is hidden behind the diagnostics tab")
+	}
+	if err := tt.Click("PATH"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("/opt/homebrew/bin") || !tt.HasText("/missing/bin") {
+		t.Fatal("PATH detail does not expose directory values")
+	}
+	if err := tt.Click("查看 PATH 目录"); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"PATH 目录列表", "失效", "重复"} {
+		if _, ok := tt.Find(text); !ok {
+			t.Fatal("PATH inspection is incomplete", text)
+		}
+	}
+	a.Query.Set("missing")
+	tt.Frame()
+	if !tt.HasText("/missing/bin") || tt.HasText("/opt/homebrew/bin") {
+		t.Fatal("PATH directory search failed")
+	}
+	if _, err := os.Stat(a.Store.Root()); !os.IsNotExist(err) {
+		t.Fatal("PATH browsing changed configuration")
 	}
 	assertGraph(t, tt)
 }
@@ -233,6 +274,7 @@ func TestVariablePreviewDoesNotWriteFiles(t *testing.T) {
 
 func TestChineseCompositionAndDarkTheme(t *testing.T) {
 	a := testApp(t)
+	a.Page.Set("environment")
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	if err := tt.Click("搜索"); err != nil {
@@ -245,28 +287,37 @@ func TestChineseCompositionAndDarkTheme(t *testing.T) {
 	}
 	tt.SetDark(true)
 	tt.Resize(1100, 680)
-	if !tt.HasText("Envora") {
+	if !tt.HasText("总览") {
 		t.Fatal("window content lost on theme/resize")
 	}
 	assertGraph(t, tt)
 }
 
 func TestRenderNativePages(t *testing.T) {
-	dir := os.Getenv("ENVORA_SCREENSHOTS")
+	dir := os.Getenv("ENVHOME_SCREENSHOTS")
 	if dir == "" {
-		t.Skip("set ENVORA_SCREENSHOTS to export native UI previews")
+		t.Skip("set ENVHOME_SCREENSHOTS to export native UI previews")
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, page := range []string{"overview", "tools", "startup", "environment", "environment-empty", "environment-paths", "environment-small", "history", "settings"} {
+	for _, page := range []string{"overview", "overview-dark", "overview-small", "tools", "startup", "environment", "environment-empty", "environment-paths", "environment-small", "history", "settings", "projects", "ports"} {
 		a := testApp(t)
-		width, height := float32(1280), float32(820)
+		a.ProjectRoots.Set([]string{"/Users/demo/Projects"})
+		a.Projects.Set(core.ProjectState{Items: []core.Project{{Path: "/Users/demo/Projects/Envhome", Name: "Envhome", Branch: "main", Changes: 3, Ahead: 2, HasUpstream: true, LastCommit: time.Date(2026, 12, 14, 9, 40, 0, 0, time.Local)}, {Path: "/Users/demo/Projects/api-server", Name: "api-server", Branch: "feature/auth", HasUpstream: true, Behind: 1, LastCommit: time.Date(2026, 12, 13, 18, 20, 0, 0, time.Local)}}, Updated: time.Now()})
+		a.Ports.Set(core.PortState{Items: []core.Listener{{ID: "320:TCP:5173", Name: "node", Port: 5173, PID: 320, UID: 502, Address: "127.0.0.1", Common: true, CanEnd: true}, {ID: "420:TCP:8080", Name: "go", Port: 8080, PID: 420, UID: 502, Address: "*", Common: true, CanEnd: true}, {ID: "120:TCP:7000", Name: "ControlCenter", Port: 7000, PID: 120, UID: 502, Address: "*"}}, Updated: time.Now()})
+		width, height := float32(1280), float32(860)
 		a.Page.Set(page)
+		if strings.HasPrefix(page, "overview") {
+			a.Page.Set("overview")
+			a.System.Set(dashboardFixture())
+		}
 		if strings.HasPrefix(page, "environment-") {
 			a.Page.Set("environment")
 		}
 		switch page {
+		case "overview-small":
+			width, height = 1100, 680
 		case "environment-empty":
 			snap := a.Snapshot.Peek()
 			snap.Variables = snap.Variables[:1]
@@ -277,7 +328,7 @@ func TestRenderNativePages(t *testing.T) {
 			width, height = 1100, 680
 		}
 		tt := ui.NewTester(a.View, width, height)
-		if page == "environment-small" {
+		if page == "environment-small" || page == "overview-dark" {
 			tt.SetDark(true)
 		}
 

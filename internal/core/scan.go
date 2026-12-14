@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"envhome/internal/systemprobe"
 	"fmt"
 	"os"
 	"os/exec"
@@ -57,12 +58,41 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (s *Scanner) Scan(ctx context.Context) Snapshot {
+	return s.ScanModules(ctx, true, true, true)
+}
+
+// ScanModules skips disabled feature collectors, including terminal execution.
+func (s *Scanner) ScanModules(ctx context.Context, tools, startup, environment bool) Snapshot {
 	var snap Snapshot
+	local := *s
+	if runtime.GOOS == "darwin" && (tools || environment) {
+		env, err := CaptureTerminal(ctx, s.Env)
+		if err == nil {
+			local.Env = env
+			snap.TerminalRead = true
+			snap.TerminalEnv = env
+		} else {
+			snap.TerminalError = err.Error()
+		}
+	}
 	var wg sync.WaitGroup
 	var toolsIssues, startupIssues []Issue
-	wg.Go(func() { snap.Tools, toolsIssues = s.scanTools(ctx) })
-	wg.Go(func() { snap.Startups, startupIssues = s.scanStartups(ctx) })
-	wg.Go(func() { snap.Variables, snap.Paths, snap.Sources = s.scanEnvironment() })
+	if tools {
+		wg.Go(func() { snap.Tools, toolsIssues = local.scanTools(ctx) })
+	}
+	if startup {
+		wg.Go(func() { snap.Startups, startupIssues = s.scanStartups(ctx) })
+	}
+	if environment {
+		wg.Go(func() {
+			snap.Variables, snap.Paths, snap.Sources = local.scanEnvironment()
+			if snap.TerminalRead {
+				snap.Variables = TerminalVariables(local.Env, snap.Variables)
+				snap.Paths = CheckPaths(local.env("PATH"))
+			}
+			snap.Shadows, _ = DiagnoseCommands(snap.Paths)
+		})
+	}
 	wg.Wait()
 	snap.Issues = append(toolsIssues, startupIssues...)
 	for _, p := range snap.Paths {
@@ -102,7 +132,7 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 		name, cmd string
 		args      []string
 	}{
-		{"Go", "go", []string{"version"}}, {"Node.js", "node", []string{"--version"}},
+		{"Android SDK", "adb", []string{"version"}}, {"Go", "go", []string{"version"}}, {"Node.js", "node", []string{"--version"}},
 		{"Python", "python3", []string{"--version"}}, {"Java / JDK", "java", []string{"-version"}},
 		{"Rust", "rustc", []string{"--version"}}, {"Cargo", "cargo", []string{"--version"}},
 		{"Git", "git", []string{"--version"}}, {"Homebrew", "brew", []string{"--version"}},
@@ -116,7 +146,7 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 		}
 	}
 	patterns := []string{
-		filepath.Join(s.Home, ".nvm/versions/node/*/bin"), filepath.Join(s.Home, ".pyenv/versions/*/bin"),
+		filepath.Join(s.Home, ".nvm/versions/node/*/bin"), filepath.Join(s.Home, ".sdkman/candidates/*/*/bin"), filepath.Join(s.Home, ".asdf/installs/*/*/bin"), filepath.Join(s.Home, "sdk/go*/bin"), filepath.Join(s.Home, "Library/Android/sdk/platform-tools"), filepath.Join(s.Home, ".pyenv/versions/*/bin"),
 		filepath.Join(s.Home, ".local/share/mise/installs/*/*/bin"), "/Library/Java/JavaVirtualMachines/*/Contents/Home/bin",
 		filepath.Join(s.Home, "Library/Java/JavaVirtualMachines/*/Contents/Home/bin"),
 	}
@@ -129,6 +159,13 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 	var issues []Issue
 	for _, d := range defs {
 		seen := map[string]bool{}
+		activePath := ""
+		for _, dir := range filepath.SplitList(s.env("PATH")) {
+			if dir != "" && executable(filepath.Join(dir, d.cmd)) {
+				activePath, _ = filepath.EvalSymlinks(filepath.Join(dir, d.cmd))
+				break
+			}
+		}
 		for _, dir := range dirs {
 			if ctx.Err() != nil {
 				break
@@ -138,6 +175,11 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 			}
 			p := filepath.Join(dir, d.cmd)
 			if !executable(p) {
+				continue
+			}
+			// macOS's launcher does not identify an installed JDK. The actual
+			// JavaVirtualMachines directories are scanned independently.
+			if p == "/usr/bin/java" {
 				continue
 			}
 			real, err := filepath.EvalSymlinks(p)
@@ -150,12 +192,17 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 			seen[real] = true
 			var out []byte
 			var queryErr error
-			if p == "/usr/bin/java" {
-				out = []byte("系统 Java 入口（请查看已发现的 JDK 路径）")
-			} else {
-				out, queryErr = Run(ctx, p, d.args...)
-			}
+			out, queryErr = Run(ctx, p, d.args...)
 			version := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+			if d.name == "Android SDK" {
+				if data, e := os.ReadFile(filepath.Join(filepath.Dir(p), "source.properties")); e == nil {
+					for _, line := range strings.Split(string(data), "\n") {
+						if key, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(key) == "Pkg.Revision" {
+							version = strings.TrimSpace(v)
+						}
+					}
+				}
+			}
 			note := ""
 			if queryErr != nil {
 				version = "版本查询失败"
@@ -174,7 +221,7 @@ func (s *Scanner) scanTools(ctx context.Context) ([]Tool, []Issue) {
 			if strings.Contains(p, "/.pyenv/") {
 				source = "pyenv"
 			}
-			tools = append(tools, Tool{ID: p, Name: d.name, Version: version, Path: p, RealPath: real, Source: source, Note: note})
+			tools = append(tools, Tool{ID: p, Name: d.name, Version: version, Path: p, RealPath: real, Source: source, Note: note, Active: real == activePath})
 		}
 	}
 	sort.SliceStable(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
@@ -194,6 +241,19 @@ func parseDisabled(text string) map[string]bool {
 		out[m[1]] = m[2] == "true"
 	}
 	return out
+}
+
+type startupRoot struct {
+	path, kind, domain string
+	editable           bool
+}
+
+func startupRoots(home, gui string) []startupRoot {
+	return []startupRoot{
+		{filepath.Join(home, "Library/LaunchAgents"), "用户后台项", gui, true},
+		{"/Library/LaunchAgents", "全局后台项", gui, false},
+		{"/Library/LaunchDaemons", "全局守护进程", "system", false},
+	}
 }
 
 func (s *Scanner) scanStartups(ctx context.Context) ([]Startup, []Issue) {
@@ -222,15 +282,20 @@ func (s *Scanner) scanStartups(ctx context.Context) ([]Startup, []Issue) {
 			running[f[2]] = pid
 		}
 	}
-	roots := []struct {
-		path, kind, domain string
-		editable           bool
-	}{
-		{filepath.Join(s.Home, "Library/LaunchAgents"), "用户后台项", gui, true},
-		{"/Library/LaunchAgents", "全局后台项", gui, false},
-		{"/Library/LaunchDaemons", "系统守护进程", "system", false},
-	}
+	roots := startupRoots(s.Home, gui)
 	var items []Startup
+	var nativeFiles = map[string]systemprobe.LaunchFile{}
+	if reader, e := systemprobe.NewStartupFiles(); e == nil {
+		dirs := []string{}
+		for _, root := range roots {
+			dirs = append(dirs, root.path)
+		}
+		if list, e := reader.Read(ctx, dirs); e == nil {
+			for _, f := range list {
+				nativeFiles[f.Path] = f
+			}
+		}
+	}
 	var issues []Issue
 	for _, root := range roots {
 		files, err := os.ReadDir(root.path)
@@ -245,17 +310,31 @@ func (s *Scanner) scanStartups(ctx context.Context) ([]Startup, []Issue) {
 			if ctx.Err() != nil {
 				break
 			}
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".plist") {
+			if f.IsDir() || strings.HasPrefix(f.Name(), ".") || !strings.EqualFold(filepath.Ext(f.Name()), ".plist") {
 				continue
 			}
 			p := filepath.Join(root.path, f.Name())
-			data, err := Run(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", p)
+			var data []byte
+			var err error
+			nativeFile, nativeRead := nativeFiles[p]
+			if !nativeRead {
+				data, err = Run(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", p)
+			}
 			var plist struct {
 				Label, Program   string
 				ProgramArguments []string
 				Disabled         bool
+				RunAtLoad        bool
+				KeepAlive        json.RawMessage
 			}
-			if err != nil || json.Unmarshal(data, &plist) != nil || plist.Label == "" {
+			if nativeRead && nativeFile.Valid {
+				plist.Label, plist.Program, plist.Disabled = nativeFile.Label, nativeFile.Executable, nativeFile.Disabled
+			} else if nativeRead {
+				err = fmt.Errorf("invalid plist")
+			} else {
+				err = json.Unmarshal(data, &plist)
+			}
+			if err != nil || plist.Label == "" {
 				issues = append(issues, Issue{"启动项配置无法解析", p, "startup"})
 				items = append(items, Startup{ID: p, Name: strings.TrimSuffix(f.Name(), ".plist"), Kind: root.kind, Path: p, Domain: root.domain, Status: "配置无法读取", Note: "配置损坏、链接失效或当前权限不足。请查看原始文件。"})
 				continue
@@ -291,36 +370,28 @@ func (s *Scanner) scanStartups(ctx context.Context) ([]Startup, []Issue) {
 			if !root.editable {
 				note = strings.TrimSpace(note + " · 首版通过系统设置管理")
 			}
-			items = append(items, Startup{ID: p, Name: plist.Label, Label: plist.Label, Kind: root.kind, Path: p, Executable: exe, Domain: root.domain, Status: status, PID: pid, Enabled: enabled, EnabledKnown: known[root.domain], Editable: root.editable, Note: note})
+			name := plist.Label
+			if nativeFile.AppName != "" {
+				name = nativeFile.AppName
+			}
+			runAtLoad, keepAlive := plist.RunAtLoad, string(plist.KeepAlive) == "true" || strings.HasPrefix(string(plist.KeepAlive), "{")
+			if nativeRead {
+				runAtLoad, keepAlive = nativeFile.RunAtLoad, nativeFile.KeepAlive
+			}
+			items = append(items, Startup{ID: p, Name: name, Label: plist.Label, Kind: root.kind, Path: p, Executable: exe, Domain: root.domain, Status: status, PID: pid, Enabled: enabled, EnabledKnown: known[root.domain], Editable: root.editable, Note: note, RunAtLoad: runAtLoad, KeepAlive: keepAlive})
 		}
+	}
+	if login, err := s.ScanLoginApps(ctx); err == nil {
+		items = append(items, login...)
+	} else if ctx.Err() == nil {
+		issues = append(issues, Issue{"登录应用暂不可读", "可在系统设置的登录项中查看。", "startup"})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	return items, issues
 }
 
-// ScanLoginApps is explicit: accessing System Events can request Automation permission.
-func (s *Scanner) ScanLoginApps(ctx context.Context) ([]Startup, error) {
-	script := `tell application "System Events"
-set resultText to ""
-repeat with itemRef in every login item
-set resultText to resultText & name of itemRef & tab & path of itemRef & linefeed
-end repeat
-return resultText
-end tell`
-	out, err := runTimeout(ctx, 45*time.Second, "/usr/bin/osascript", "-e", script)
-	if err != nil {
-		return nil, fmt.Errorf("读取登录应用失败；请在系统设置中允许 Envora 控制 System Events：%w", err)
-	}
-	var items []Startup
-	for _, line := range strings.Split(string(out), "\n") {
-		name, path, ok := strings.Cut(line, "\t")
-		if !ok || path == "" {
-			continue
-		}
-		items = append(items, Startup{ID: "login:" + path, Name: name, Label: name, Kind: "登录应用", Path: path, Executable: path, Status: "登录时打开", Enabled: true, EnabledKnown: true, Note: "通过系统设置添加或移除"})
-	}
-	return items, nil
-}
+// ScanLoginApps reads Open at Login without scripts, sfltool or authorization UI.
+func (s *Scanner) ScanLoginApps(ctx context.Context) ([]Startup, error) { return ReadLoginItems(ctx) }
 
 var assignmentRE = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$`)
 

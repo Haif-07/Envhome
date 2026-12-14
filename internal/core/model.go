@@ -7,12 +7,13 @@ import (
 
 type Tool struct {
 	ID, Name, Version, Path, RealPath, Source, Note string
+	Active                                          bool
 }
 
 type Startup struct {
 	ID, Name, Label, Kind, Path, Executable, Domain, Status, Note string
 	PID                                                           int
-	Enabled, EnabledKnown, Editable                               bool
+	Enabled, EnabledKnown, Editable, RunAtLoad, KeepAlive         bool
 }
 
 type Variable struct {
@@ -55,13 +56,17 @@ type Source struct {
 type Issue struct{ Title, Detail, Page string }
 
 type Snapshot struct {
-	Tools     []Tool
-	Startups  []Startup
-	Variables []Variable
-	Paths     []PathEntry
-	Sources   []Source
-	Issues    []Issue
-	Updated   time.Time
+	Tools         []Tool
+	Startups      []Startup
+	Variables     []Variable
+	Paths         []PathEntry
+	Sources       []Source
+	Issues        []Issue
+	Updated       time.Time
+	Shadows       []ShadowCommand
+	TerminalRead  bool
+	TerminalError string
+	TerminalEnv   []string
 }
 
 type ManagedConfig struct {

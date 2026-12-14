@@ -1,3 +1,24 @@
 /build/
 /.mygo/
+/work/
 mygo_windows_*.syso
+
+# macOS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Go and Swift build output
+coverage.out
+*.test
+**/.build/
+**/.swiftpm/

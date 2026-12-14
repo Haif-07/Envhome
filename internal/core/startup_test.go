@@ -18,12 +18,12 @@ func startupFixture(t *testing.T) (*Store, Startup, []byte) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(root, "dev.envora.test.plist")
+	p := filepath.Join(root, "dev.envhome.test.plist")
 	data := []byte("test fixture configuration\n")
 	if err := os.WriteFile(p, data, 0644); err != nil {
 		t.Fatal(err)
 	}
-	item := Startup{ID: p, Name: "Envora test", Label: "dev.envora.test", Path: p, Domain: fmt.Sprintf("gui/%d", os.Getuid()), Status: "运行中", Enabled: true, EnabledKnown: true, Editable: true}
+	item := Startup{ID: p, Name: "Envhome test", Label: "dev.envhome.test", Path: p, Domain: fmt.Sprintf("gui/%d", os.Getuid()), Status: "运行中", Enabled: true, EnabledKnown: true, Editable: true}
 	return s, item, data
 }
 

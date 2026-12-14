@@ -1,4 +1,4 @@
-module envora
+module envhome
 
 go 1.27.3
 

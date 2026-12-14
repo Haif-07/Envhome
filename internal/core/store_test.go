@@ -101,11 +101,11 @@ func TestRenderedZshQuotesValuesAndDoesNotExecuteThem(t *testing.T) {
 	home := t.TempDir()
 	marker := filepath.Join(home, "must-not-exist")
 	value := "space ' quote $(touch " + marker + ") `touch " + marker + "`\nsecond line"
-	script := RenderScript(ManagedConfig{Variables: map[string]string{"ENVORA_TEST": value}, Paths: []string{filepath.Join(home, "one"), filepath.Join(home, "two")}})
+	script := RenderScript(ManagedConfig{Variables: map[string]string{"ENVHOME_TEST": value}, Paths: []string{filepath.Join(home, "one"), filepath.Join(home, "two")}})
 	p := filepath.Join(home, "env.zsh")
 	_ = os.WriteFile(p, []byte(script), 0600)
-	command := "source \"$1\"; source \"$1\"; printf '%s\\0' \"$ENVORA_TEST\"; printf '%s\\0' \"${path[@]}\""
-	out, err := Run(context.Background(), "/bin/zsh", "-f", "-c", command, "envora-test", p)
+	command := "source \"$1\"; source \"$1\"; printf '%s\\0' \"$ENVHOME_TEST\"; printf '%s\\0' \"${path[@]}\""
+	out, err := Run(context.Background(), "/bin/zsh", "-f", "-c", command, "envhome-test", p)
 	if err != nil {
 		t.Fatalf("zsh: %v, %s", err, out)
 	}
